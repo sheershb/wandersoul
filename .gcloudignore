@@ -1,0 +1,12 @@
+.gcloudignore
+.git
+.gitignore
+
+# Folders containing dependency caches or build results
+client/node_modules/
+client/dist/
+server/node_modules/
+
+# Local configuration files
+server/.env
+.venv/

@@ -1,0 +1,43 @@
+/* Custom CSS Variables - Design Tokens - Light Pastel Theme */
+:root {
+  /* Surface colors — SOLID, light pastel theme, NO transparency */
+  --surface-primary: #FAF6F0;        /* Extremely soft, warm cream base */
+  --surface-secondary: #FFFFFF;      /* Clean solid white for cards */
+  --surface-tertiary: #F3ECE0;       /* Pastel beige for elevated surfaces */
+  --surface-hover: #EBE0D0;          /* Warm pastel hover state */
+  --border-color: #E6DCD0;           /* Soft border separator */
+
+  /* Accent palette — vibrant, warm pastel cultural colors */
+  --accent-primary: #D97706;         /* Pastel amber / ochre — highlights & CTAs */
+  --accent-secondary: #C2410C;       /* Soft terracotta — warmth & heritage */
+  --accent-tertiary: #1E3A8A;        /* Deep lapis blue — links & info */
+  --accent-success: #059669;         /* Pastel jade green — ratings & success */
+
+  /* Rich light gradients */
+  --gradient-hero: linear-gradient(135deg, #FFF9F2 0%, #F5F7FA 60%, #FAF6F0 100%);
+  --gradient-card: linear-gradient(180deg, #FFFFFF 0%, #FAF6F0 100%);
+  --gradient-accent: linear-gradient(135deg, #F59E0B 0%, #C2410C 100%); /* Warm pastel gradient */
+
+  /* Text colors */
+  --text-primary: #2C2620;           /* Soft charcoal-brown for high readability */
+  --text-secondary: #6B6158;         /* Warm slate gray for secondary labels */
+  --text-accent: #D97706;            /* Ochre highlighted text */
+
+  /* Typography */
+  --font-display: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  /* Spacing, Radius, Shadows */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  
+  --shadow-card: 0 8px 24px rgba(130, 110, 90, 0.08);
+  --shadow-elevated: 0 16px 40px rgba(130, 110, 90, 0.15);
+
+  /* Animation Timings */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 150ms;
+  --duration-normal: 300ms;
+  --duration-slow: 500ms;
+}
