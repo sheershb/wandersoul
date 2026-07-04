@@ -5,10 +5,13 @@ node_modules/
 .env
 .env.local
 .env.*
+!.env.example         # Template file is safe to commit (no real secrets)
 server/.env
 server/.env.*
+!server/.env.example  # Template file is safe to commit
 client/.env
 client/.env.*
+!client/.env.example
 
 # Production builds
 dist/

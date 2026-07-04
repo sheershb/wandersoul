@@ -1,13 +1,17 @@
 import express from 'express';
-import { body, query, validationResult } from 'express-validator';
+import { body, query, param, validationResult } from 'express-validator';
 import { geminiService } from '../services/gemini.service.js';
 import { placesService } from '../services/places.service.js';
 import { searchService } from '../services/search.service.js';
-
+import { chatLimiter, discoverLimiter } from '../middleware/rateLimiter.js';
 
 export const apiRouter = express.Router();
 
-// Helper to handle validation errors
+// ============================================================
+// Shared Validation Helpers
+// ============================================================
+
+/** Run express-validator and short-circuit with 400 if any errors */
 const validate = (req, res, next) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
@@ -16,13 +20,25 @@ const validate = (req, res, next) => {
   next();
 };
 
+/** Shared destination validator (used by multiple routes) */
+const destinationRule = () =>
+  body('destination')
+    .isString()
+    .trim()
+    .notEmpty().withMessage('Destination is required')
+    .isLength({ max: 200 }).withMessage('Destination must be 200 characters or fewer');
+
+// ============================================================
+// Internal Route Helpers
+// ============================================================
+
 // Simple token-based string similarity helper
 function getNameSimilarity(name1, name2) {
   const clean = (s) => (s || '').toLowerCase().replace(/[^a-z0-9\s]/g, '').split(/\s+/).filter(Boolean);
   const tokens1 = clean(name1);
   const tokens2 = clean(name2);
   if (tokens1.length === 0 || tokens2.length === 0) return 0;
-  
+
   const intersection = tokens1.filter(t => tokens2.includes(t));
   return intersection.length / Math.max(tokens1.length, tokens2.length);
 }
@@ -58,9 +74,9 @@ function getDeterministicFallbackImage(placeName) {
 
 // List of types that represent non-landmark noise
 const NOISE_TYPES = new Set([
-  'lodging', 'hotel', 'motel', 'transit_station', 'subway_station', 
-  'bus_station', 'airport', 'political', 'locality', 'postal_code', 
-  'administrative_area_level_1', 'administrative_area_level_2', 
+  'lodging', 'hotel', 'motel', 'transit_station', 'subway_station',
+  'bus_station', 'airport', 'political', 'locality', 'postal_code',
+  'administrative_area_level_1', 'administrative_area_level_2',
   'intersection', 'route', 'street_address'
 ]);
 
@@ -73,12 +89,12 @@ function isNoisePlace(p) {
   }
   // Exclude if it's just a general business establishment without any cultural tags
   const culturalTypes = new Set([
-    'museum', 'tourist_attraction', 'historical_landmark', 'church', 
-    'hindu_temple', 'mosque', 'buddhist_temple', 'synagogue', 
-    'art_gallery', 'cultural_center', 'market', 'restaurant', 
+    'museum', 'tourist_attraction', 'historical_landmark', 'church',
+    'hindu_temple', 'mosque', 'buddhist_temple', 'synagogue',
+    'art_gallery', 'cultural_center', 'market', 'restaurant',
     'place_of_worship', 'park', 'landmark', 'monument'
   ]);
-  
+
   if (types.length > 0 && !types.some(t => culturalTypes.has(t))) {
     return true;
   }
@@ -89,30 +105,34 @@ function isNoisePlace(p) {
 function getConfidenceScore(p) {
   const types = new Set(p.types || []);
   let boost = 0;
-  
+
   // Layer 1: High-Confidence Cultural matches (+12 boost)
   const highConfidenceTypes = [
-    'museum', 'historical_landmark', 'tourist_attraction', 'church', 
-    'hindu_temple', 'mosque', 'buddhist_temple', 'synagogue', 
+    'museum', 'historical_landmark', 'tourist_attraction', 'church',
+    'hindu_temple', 'mosque', 'buddhist_temple', 'synagogue',
     'art_gallery', 'cultural_center', 'place_of_worship', 'monument'
   ];
   if (highConfidenceTypes.some(t => types.has(t))) {
     boost += 12;
   }
-  
+
   // Layer 2: Mid-Confidence match (parks, local bazaars/markets) (+6 boost)
   const midConfidenceTypes = ['market', 'park', 'garden', 'library', 'amusement_park'];
   if (midConfidenceTypes.some(t => types.has(t))) {
     boost += 6;
   }
-  
+
   // Base prominence score: rating * log10(ratingCount + 1)
   const rating = p.rating || 4.0;
   const ratingCount = p.ratingCount || 0;
   const prominence = rating * Math.log10(ratingCount + 1);
-  
+
   return prominence + boost;
 }
+
+// ============================================================
+// Routes
+// ============================================================
 
 /**
  * @route POST /api/discover
@@ -120,22 +140,23 @@ function getConfidenceScore(p) {
  */
 apiRouter.post(
   '/discover',
+  discoverLimiter,
   [
-    body('destination').isString().trim().notEmpty().withMessage('Destination is required')
+    destinationRule()
   ],
   validate,
   async (req, res, next) => {
     try {
       const { destination } = req.body;
-      
+
       console.log(`[API]: Discovering destination: ${destination}`);
-      
+
       // 1. Resolve coordinates
       const coordinates = await placesService.geocode(destination);
-      
+
       // 2. Fetch AI-generated overview and attractions
       const discovery = await geminiService.discoverDestination(destination);
-      
+
       // 3. Gather candidates from Google Places (Nearby + Text Search)
       const [nearbyPlaces, searchedPlaces] = await Promise.all([
         placesService.getNearbyCulturalPlaces(coordinates.lat, coordinates.lng),
@@ -168,19 +189,19 @@ apiRouter.post(
       // Add specific searched places first to preserve Google's native relevance ordering
       addCandidates(searchedPlaces);
       addCandidates(nearbyPlaces);
-      
+
       const allGooglePlaces = Array.from(candidateMap.values());
       const mergedIds = new Set(); // Track places merged into AI categories
 
-      const isMockDiscovery = !discovery.source || 
-                              discovery.source.includes('No API Key') || 
+      const isMockDiscovery = !discovery.source ||
+                              discovery.source.includes('No API Key') ||
                               discovery.source.includes('Simulator') ||
                               (discovery.attractions && discovery.attractions[0]?.name === "Grand Historic Temple Complex");
 
       if (isMockDiscovery && destination.toLowerCase() !== 'kyoto') {
         // Build a dynamic discovery guide using real Google Places candidates
         const culturalPlaces = allGooglePlaces.filter(p => !isNoisePlace(p));
-        
+
         const mockAttractions = culturalPlaces.slice(0, 5).map(p => ({
           name: p.name,
           type: p.types?.[0] || 'Historical Landmark',
@@ -193,7 +214,7 @@ apiRouter.post(
           ratingCount: p.ratingCount,
           imageUrl: p.photos && p.photos.length > 0 ? placesService.getPhotoUrl(p.photos[0]) : getDeterministicFallbackImage(p.name)
         }));
-        
+
         const mockGems = culturalPlaces.slice(5, 8).map(p => ({
           name: p.name,
           description: `An authentic, off-the-beaten-path experience in ${destination} popular among visitors.`,
@@ -204,7 +225,7 @@ apiRouter.post(
           ratingCount: p.ratingCount,
           imageUrl: p.photos && p.photos.length > 0 ? placesService.getPhotoUrl(p.photos[0]) : getDeterministicFallbackImage(p.name)
         }));
-        
+
         discovery.summary = `Explore the historical and cultural landmarks of ${destination}, featuring prominent heritage sites, local parks, and architectural marvels.`;
         discovery.cultureTips = [
           `Respect local customs and dress appropriately when visiting historic places.`,
@@ -213,7 +234,7 @@ apiRouter.post(
         ];
         discovery.attractions = mockAttractions;
         discovery.hiddenGems = mockGems;
-        
+
         // Mark the promoted ids as merged so they don't appear in realPlaces again
         mockAttractions.concat(mockGems).forEach(item => {
           const match = allGooglePlaces.find(gp => gp.name === item.name);
@@ -224,7 +245,7 @@ apiRouter.post(
       // Helper to enrich AI suggestions (attractions / gems)
       const enrichSuggestion = async (item) => {
         let matchedPlace = null;
-        
+
         // Step A: Find best match in our gathered Google Places pool
         let bestSim = 0;
         for (const gp of allGooglePlaces) {
@@ -234,7 +255,7 @@ apiRouter.post(
             matchedPlace = gp;
           }
         }
-        
+
         // Step B: If no match in pool, perform targeted searchText lookup
         if (!matchedPlace) {
           matchedPlace = await placesService.findPlaceByName(item.name, destination);
@@ -305,18 +326,18 @@ apiRouter.post(
 
       // 4. Format remaining real places (filter out noise categories, preserving native Google ordering)
       const remainingPlaces = allGooglePlaces.filter(gp => !mergedIds.has(gp.id) && !isNoisePlace(gp));
-      
+
       const formattedRealPlaces = remainingPlaces.map(p => {
         let imageUrl = null;
         if (p.photos && p.photos.length > 0) {
           imageUrl = placesService.getPhotoUrl(p.photos[0]);
         }
-        
+
         // Deterministic fallback image
         if (!imageUrl) {
           imageUrl = getDeterministicFallbackImage(p.name);
         }
-        
+
         return {
           id: p.id,
           name: p.name,
@@ -357,9 +378,14 @@ apiRouter.post(
 apiRouter.post(
   '/story',
   [
-    body('destination').isString().trim().notEmpty().withMessage('Destination is required'),
-    body('place').isString().trim().notEmpty().withMessage('Place name is required'),
-    body('theme').optional().isIn(['historical', 'mythological', 'culinary', 'artistic']).withMessage('Invalid theme')
+    destinationRule(),
+    body('place')
+      .isString().trim().notEmpty().withMessage('Place name is required')
+      .isLength({ max: 300 }).withMessage('Place name must be 300 characters or fewer'),
+    body('theme')
+      .optional()
+      .isIn(['historical', 'mythological', 'culinary', 'artistic'])
+      .withMessage('Invalid theme')
   ],
   validate,
   async (req, res, next) => {
@@ -380,9 +406,7 @@ apiRouter.post(
  */
 apiRouter.post(
   '/experiences',
-  [
-    body('destination').isString().trim().notEmpty().withMessage('Destination is required')
-  ],
+  [destinationRule()],
   validate,
   async (req, res, next) => {
     try {
@@ -402,9 +426,7 @@ apiRouter.post(
  */
 apiRouter.post(
   '/events',
-  [
-    body('destination').isString().trim().notEmpty().withMessage('Destination is required')
-  ],
+  [destinationRule()],
   validate,
   async (req, res, next) => {
     try {
@@ -425,7 +447,9 @@ apiRouter.post(
 apiRouter.get(
   '/search',
   [
-    query('q').isString().trim().notEmpty().withMessage('Search query is required')
+    query('q')
+      .isString().trim().notEmpty().withMessage('Search query is required')
+      .isLength({ max: 300 }).withMessage('Search query must be 300 characters or fewer')
   ],
   validate,
   async (req, res, next) => {
@@ -447,8 +471,8 @@ apiRouter.get(
 apiRouter.get(
   '/places/nearby',
   [
-    query('lat').isFloat().withMessage('Latitude must be a float'),
-    query('lng').isFloat().withMessage('Longitude must be a float'),
+    query('lat').isFloat({ min: -90, max: 90 }).withMessage('Latitude must be a float between -90 and 90'),
+    query('lng').isFloat({ min: -180, max: 180 }).withMessage('Longitude must be a float between -180 and 180'),
     query('radius').optional().isInt({ min: 100, max: 50000 }).withMessage('Radius must be an integer between 100 and 50000')
   ],
   validate,
@@ -456,8 +480,8 @@ apiRouter.get(
     try {
       const lat = parseFloat(req.query.lat);
       const lng = parseFloat(req.query.lng);
-      const radius = req.query.radius ? parseInt(req.query.radius) : 5000;
-      
+      const radius = req.query.radius ? parseInt(req.query.radius, 10) : 5000;
+
       const places = await placesService.getNearbyCulturalPlaces(lat, lng, radius);
       res.json({ status: 200, places });
     } catch (error) {
@@ -469,9 +493,21 @@ apiRouter.get(
 /**
  * @route GET /api/places/:id
  * @desc Fetch details for a specific place
+ *
+ * Place IDs from the Google Places API (New) are alphanumeric with underscores.
+ * We validate the format to prevent path traversal or injection attempts.
  */
 apiRouter.get(
   '/places/:id',
+  [
+    param('id')
+      .isString()
+      .matches(/^[a-zA-Z0-9_\-:]+$/)
+      .withMessage('Invalid place ID format')
+      .isLength({ max: 255 })
+      .withMessage('Place ID too long')
+  ],
+  validate,
   async (req, res, next) => {
     try {
       const { id } = req.params;
@@ -486,6 +522,11 @@ apiRouter.get(
 /**
  * @route GET /api/config
  * @desc Get client-safe configuration variables
+ *
+ * NOTE: The Google Maps JS API key is intentionally returned here so the
+ * client-side map can initialize. This key should be restricted in the
+ * Google Cloud Console to your production domain via HTTP referrer restrictions.
+ * Never expose server-side-only keys (Gemini, CSE) through this endpoint.
  */
 apiRouter.get('/config', (req, res) => {
   res.json({
@@ -494,18 +535,28 @@ apiRouter.get('/config', (req, res) => {
   });
 });
 
-
 /**
  * @route POST /api/chat
  * @desc SSE Chat endpoint with AI Guide
  */
 apiRouter.post(
   '/chat',
+  chatLimiter,
   [
-    body('messages').isArray().withMessage('Messages must be an array of conversation steps'),
-    body('messages.*.role').isIn(['user', 'assistant']).withMessage('Role must be user or assistant'),
-    body('messages.*.content').isString().notEmpty().withMessage('Message content must be a non-empty string'),
-    body('destination').isString().trim().notEmpty().withMessage('Destination is required')
+    body('messages')
+      .isArray({ min: 1, max: 50 })
+      .withMessage('Messages must be an array of 1–50 conversation steps'),
+    body('messages.*.role')
+      .isIn(['user', 'assistant'])
+      .withMessage('Role must be user or assistant'),
+    body('messages.*.content')
+      .isString()
+      .trim()
+      .notEmpty().withMessage('Message content must be a non-empty string')
+      .isLength({ max: 4000 }).withMessage('Message content must be 4000 characters or fewer'),
+    body('destination')
+      .isString().trim().notEmpty().withMessage('Destination is required')
+      .isLength({ max: 200 }).withMessage('Destination must be 200 characters or fewer')
   ],
   validate,
   async (req, res, next) => {

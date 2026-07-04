@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
+import { cacheService } from './cache.service.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -56,6 +57,11 @@ export const geminiService = {
    * @param {string} destination 
    */
   async discoverDestination(destination) {
+    const query = destination.toLowerCase().trim();
+    const cacheKey = `discover:${query}`;
+    const cached = cacheService.get(cacheKey);
+    if (cached) return cached;
+
     if (!ensureClient()) {
       return getMockDiscovery(destination);
     }
@@ -105,11 +111,13 @@ export const geminiService = {
         url: chunk.web?.uri
       })).filter(c => c.url) || [];
 
-      return {
+      const result = {
         ...parsedData,
         citations,
         source: 'AI (with Google Search Grounding)'
       };
+      cacheService.set(cacheKey, result);
+      return result;
     } catch (error) {
       console.error('[Gemini Service] Error in discoverDestination:', error);
       return getMockDiscovery(destination);
@@ -123,6 +131,12 @@ export const geminiService = {
    * @param {string} theme ('historical', 'mythological', 'culinary', 'artistic')
    */
   async generateStory(destination, place, theme = 'historical') {
+    const d = destination.toLowerCase().trim();
+    const p = place.toLowerCase().trim();
+    const cacheKey = `story:${d}:${p}:${theme}`;
+    const cached = cacheService.get(cacheKey);
+    if (cached) return cached;
+
     if (!ensureClient()) {
       return getMockStory(destination, place, theme);
     }
@@ -153,12 +167,14 @@ export const geminiService = {
         }
       });
 
-      return {
+      const result = {
         place,
         theme,
         story: response.text,
         source: 'WanderSoul Cultural Storyteller'
       };
+      cacheService.set(cacheKey, result);
+      return result;
     } catch (error) {
       console.error('[Gemini Service] Error in generateStory:', error);
       return getMockStory(destination, place, theme);
@@ -170,6 +186,11 @@ export const geminiService = {
    * @param {string} destination 
    */
   async getExperiences(destination) {
+    const query = destination.toLowerCase().trim();
+    const cacheKey = `experiences:${query}`;
+    const cached = cacheService.get(cacheKey);
+    if (cached) return cached;
+
     if (!ensureClient()) {
       return getMockExperiences(destination);
     }
@@ -200,7 +221,9 @@ export const geminiService = {
         }
       });
 
-      return extractJSON(response.text);
+      const result = extractJSON(response.text);
+      cacheService.set(cacheKey, result);
+      return result;
     } catch (error) {
       console.error('[Gemini Service] Error in getExperiences:', error);
       return getMockExperiences(destination);
@@ -212,6 +235,11 @@ export const geminiService = {
    * @param {string} destination 
    */
   async suggestEvents(destination) {
+    const query = destination.toLowerCase().trim();
+    const cacheKey = `events:${query}`;
+    const cached = cacheService.get(cacheKey);
+    if (cached) return cached;
+
     if (!ensureClient()) {
       return getMockEvents(destination);
     }
@@ -240,7 +268,9 @@ export const geminiService = {
         }
       });
 
-      return extractJSON(response.text);
+      const result = extractJSON(response.text);
+      cacheService.set(cacheKey, result);
+      return result;
     } catch (error) {
       console.error('[Gemini Service] Error in suggestEvents:', error);
       return getMockEvents(destination);

@@ -5,39 +5,46 @@ export const securityHeaders = helmet({
     directives: {
       defaultSrc: ["'self'"],
       scriptSrc: [
-        "'self'", 
-        "'unsafe-inline'", // React inline scripts (if any)
-        "https://maps.googleapis.com" // Google Maps API
+        "'self'",
+        // Note: 'unsafe-inline' intentionally omitted — React production builds
+        // do not require it. If you use nonces, add them here instead.
+        "https://maps.googleapis.com"
       ],
       connectSrc: [
-        "'self'", 
-        "https://maps.googleapis.com", 
-        "https://*.googleapis.com"
+        "'self'",
+        "https://maps.googleapis.com",
+        "https://*.googleapis.com",
+        "https://places.googleapis.com"
       ],
       imgSrc: [
-        "'self'", 
-        "data:", 
+        "'self'",
+        "data:",
         "blob:",
-        "https:", // Allow images from any secure HTTPS web source (Google Places, CSE images, etc.)
-        "http:"   // Allow non-secure HTTP sources if fallback images use HTTP
+        // Only HTTPS image sources — no bare http: to avoid mixed content
+        "https:"
       ],
       styleSrc: [
-        "'self'", 
-        "'unsafe-inline'", 
+        "'self'",
+        // 'unsafe-inline' required for Google Fonts injected styles
+        "'unsafe-inline'",
         "https://fonts.googleapis.com"
       ],
       fontSrc: [
-        "'self'", 
+        "'self'",
         "https://fonts.gstatic.com"
       ],
       frameSrc: [
-        "'self'", 
+        "'self'",
         "https://maps.googleapis.com"
       ],
+      workerSrc: ["'self'", "blob:"],
+      manifestSrc: ["'self'"],
       objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
       upgradeInsecureRequests: []
     }
   },
-  crossOriginEmbedderPolicy: false, // Turn off to allow loading maps easily
+  crossOriginEmbedderPolicy: false, // Disabled to allow Google Maps iframes
   crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" }
 });

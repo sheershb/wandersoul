@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
+import { cacheService } from './cache.service.js';
 
 dotenv.config();
 
@@ -30,6 +31,17 @@ export const searchService = {
    * @param {string} query 
    */
   async webSearch(query) {
+    const q = query.toLowerCase().trim();
+    const cacheKey = `websearch:${q}`;
+    const cached = cacheService.get(cacheKey);
+    if (cached) return cached;
+
+    const result = await this._runWebSearch(query);
+    cacheService.set(cacheKey, result);
+    return result;
+  },
+
+  async _runWebSearch(query) {
     // Strategy 1: Use Google Custom Search API if credentials exist
     if (getCseKey() && getCseId()) {
       try {
@@ -141,6 +153,11 @@ Prioritize results from reputable travel sites like Lonely Planet, TripAdvisor, 
    * @param {string} query 
    */
   async searchImage(query) {
+    const q = query.toLowerCase().trim();
+    const cacheKey = `image:${q}`;
+    const cached = cacheService.get(cacheKey);
+    if (cached) return cached;
+
     if (getCseKey() && getCseId()) {
       try {
         const url = `https://customsearch.googleapis.com/customsearch/v1?key=${getCseKey()}&cx=${getCseId()}&q=${encodeURIComponent(query)}&searchType=image&num=1`;
@@ -149,7 +166,10 @@ Prioritize results from reputable travel sites like Lonely Planet, TripAdvisor, 
         if (response.ok) {
           const data = await response.json();
           const imgUrl = data.items?.[0]?.link;
-          if (imgUrl) return imgUrl;
+          if (imgUrl) {
+            cacheService.set(cacheKey, imgUrl);
+            return imgUrl;
+          }
         }
       } catch (error) {
         console.error('[Search Service]: Image search error:', error);

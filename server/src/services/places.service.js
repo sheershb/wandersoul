@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { cacheService } from './cache.service.js';
 
 dotenv.config();
 
@@ -80,6 +81,10 @@ export const placesService = {
       }
     }
 
+    const cacheKey = `geocode:${query}`;
+    const cached = cacheService.get(cacheKey);
+    if (cached) return cached;
+
     if (!getMapsKey()) {
       console.warn('[Places Service]: GOOGLE_MAPS_API_KEY is not defined. Returning default coordinates (Kyoto).');
       return PREDEFINED_COORDINATES.kyoto;
@@ -92,7 +97,9 @@ export const placesService = {
 
       if (data.status === 'OK' && data.results?.[0]?.geometry?.location) {
         const { lat, lng } = data.results[0].geometry.location;
-        return { lat, lng };
+        const coords = { lat, lng };
+        cacheService.set(cacheKey, coords);
+        return coords;
       }
       
       console.warn('[Places Service]: Geocoding failed with status:', data.status);
@@ -108,6 +115,10 @@ export const placesService = {
    * Uses Places API (New) searchNearby endpoint
    */
   async getNearbyCulturalPlaces(lat, lng, radius = 5000) {
+    const cacheKey = `nearby:${lat.toFixed(4)}:${lng.toFixed(4)}:${radius}`;
+    const cached = cacheService.get(cacheKey);
+    if (cached) return cached;
+
     if (!getMapsKey()) {
       return getMockNearbyPlaces(lat, lng);
     }
@@ -155,7 +166,7 @@ export const placesService = {
       }
 
       const data = await response.json();
-      return (data.places || []).map(p => ({
+      const results = (data.places || []).map(p => ({
         id: p.id,
         name: p.displayName?.text || 'Cultural Attraction',
         address: p.formattedAddress,
@@ -170,6 +181,8 @@ export const placesService = {
         ratingCount: p.userRatingCount || 0,
         photos: (p.photos || []).map(photo => photo.name)
       }));
+      cacheService.set(cacheKey, results);
+      return results;
     } catch (error) {
       console.error('[Places Service]: Error searching nearby places:', error);
       return getMockNearbyPlaces(lat, lng);
@@ -180,6 +193,10 @@ export const placesService = {
    * Get detail for a specific place
    */
   async getPlaceDetails(placeId) {
+    const cacheKey = `details:${placeId}`;
+    const cached = cacheService.get(cacheKey);
+    if (cached) return cached;
+
     if (!getMapsKey()) {
       return getMockPlaceDetail(placeId);
     }
@@ -193,7 +210,7 @@ export const placesService = {
       }
 
       const p = await response.json();
-      return {
+      const details = {
         id: p.id,
         name: p.displayName?.text,
         address: p.formattedAddress,
@@ -213,6 +230,8 @@ export const placesService = {
           time: r.relativePublishTimeDescription
         }))
       };
+      cacheService.set(cacheKey, details);
+      return details;
     } catch (error) {
       console.error('[Places Service]: Error getting place details:', error);
       return getMockPlaceDetail(placeId);
@@ -235,6 +254,10 @@ export const placesService = {
    * Search for a place by name and destination to resolve its coordinates and photos
    */
   async findPlaceByName(name, destination) {
+    const cacheKey = `find:${name.toLowerCase().trim()}:${destination.toLowerCase().trim()}`;
+    const cached = cacheService.get(cacheKey);
+    if (cached) return cached;
+
     if (!getMapsKey()) {
       return null;
     }
@@ -265,7 +288,7 @@ export const placesService = {
       const data = await response.json();
       const place = data.places?.[0];
       if (place) {
-        return {
+        const result = {
           id: place.id,
           name: place.displayName?.text,
           address: place.formattedAddress,
@@ -275,6 +298,8 @@ export const placesService = {
           },
           photos: (place.photos || []).map(photo => photo.name)
         };
+        cacheService.set(cacheKey, result);
+        return result;
       }
       return null;
     } catch (error) {
@@ -287,6 +312,10 @@ export const placesService = {
    * Search for multiple places using Google Places Text Search API
    */
   async searchPlaces(query, maxResults = 10) {
+    const cacheKey = `search:${query.toLowerCase().trim()}:${maxResults}`;
+    const cached = cacheService.get(cacheKey);
+    if (cached) return cached;
+
     if (!getMapsKey()) {
       return getMockNearbyPlaces(35.0116, 135.7681);
     }
@@ -314,7 +343,7 @@ export const placesService = {
       }
 
       const data = await response.json();
-      return (data.places || []).map(place => ({
+      const results = (data.places || []).map(place => ({
         id: place.id,
         name: place.displayName?.text,
         address: place.formattedAddress,
@@ -329,6 +358,8 @@ export const placesService = {
         ratingCount: place.userRatingCount || 0,
         photos: (place.photos || []).map(p => p.name)
       }));
+      cacheService.set(cacheKey, results);
+      return results;
     } catch (error) {
       console.error(`[Places Service]: Error in searchPlaces for "${query}":`, error);
       return [];
